@@ -4,6 +4,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import json
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -255,6 +256,27 @@ class UiTests(unittest.TestCase):
         card.render(Reading("keyboard", "夜魔", "AZOTH", error="设备未回复，请唤醒设备"), self.controller.config)
         self.assertEqual(card.percentage.text(), "—")
         self.assertEqual(card.state_text.text(), "等待唤醒")
+
+    def test_cached_value_shows_its_age_and_next_refresh(self):
+        self.controller.readings["mouse"] = Reading(
+            "mouse", "雷柏 VT3S", "RAPOO VT3S", 50, False,
+            error="鼠标休眠或未连接，请动一下鼠标后刷新", updated=time.time() - 300)
+        self.controller.next_deadline = time.monotonic() + 42
+        self.controller.update_presentation()
+        card = self.panel.cards["mouse"]
+        self.assertEqual(card.percentage.text(), "50%")
+        self.assertEqual(card.age_label.text(), "5 分钟前更新")
+        self.assertEqual(card.state_text.text(), "等待唤醒")
+        self.assertEqual(self.panel.updated_label.text(), "下次刷新 00:42")
+
+    def test_failed_read_keeps_last_value_and_persists_it(self):
+        self.controller.receive([Reading("mouse", "雷柏 VT3S", "RAPOO VT3S", 50)], "")
+        self.controller.receive([Reading("mouse", "雷柏 VT3S", "RAPOO VT3S", None,
+                                         error="鼠标休眠或未连接，请动一下鼠标后刷新")], "")
+        self.assertEqual(self.panel.cards["mouse"].percentage.text(), "50%")
+        self.assertEqual(self.panel.cards["mouse"].state_text.text(), "等待唤醒")
+        saved = json.loads((Path(self.folder.name) / "last.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["mouse"]["level"], 50)
 
     def test_worker_timeout_is_bounded(self):
         poller = Poller(Path(self.folder.name))

@@ -19,8 +19,8 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QCombo
     QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 import startup
-from core import (AlertPolicy, MODELS, Reading, atomic_json, load_config,
-                   read_all, read_poll_file, user_data_dir)
+from core import (AlertPolicy, MODELS, Reading, atomic_json, load_config, load_last,
+                   merge_reading, read_all, read_poll_file, save_last, user_data_dir)
 from icons import ROOT, app_icon, symbol, tray_icon
 from i18n import LANGUAGES, set_language, tr, translate_message
 from polling import RetrySchedule
@@ -202,9 +202,15 @@ class DeviceCard(QFrame):
         text.addWidget(self.title)
         text.addWidget(self.subtitle)
         row.addLayout(text, 1)
+        right = QVBoxLayout()
+        right.setSpacing(1)
         self.percentage = label("—", "percentage")
         self.percentage.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        row.addWidget(self.percentage)
+        self.age_label = label("", "caption")
+        self.age_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        right.addWidget(self.percentage, 0, Qt.AlignmentFlag.AlignRight)
+        right.addWidget(self.age_label, 0, Qt.AlignmentFlag.AlignRight)
+        row.addLayout(right)
         outer.addLayout(row)
         lower = QHBoxLayout()
         lower.setSpacing(12)
@@ -218,6 +224,24 @@ class DeviceCard(QFrame):
         self.state_text.setAlignment(Qt.AlignmentFlag.AlignRight)
         lower.addWidget(self.state_text)
         outer.addLayout(lower)
+
+    def set_age(self):
+        reading = self.reading
+        if reading.level is None or not reading.updated:
+            self.age_label.setText("")
+            return
+        age = max(0, time.time() - reading.updated)
+        if age < 90:
+            text = tr("刚刚更新")
+        elif age < 3600:
+            text = tr("{n} 分钟前更新", n=int(age // 60))
+        else:
+            stamp = time.localtime(reading.updated)
+            text = (tr("{time} 更新", time=time.strftime("%H:%M", stamp))
+                    if time.strftime("%Y-%m-%d", stamp) == time.strftime("%Y-%m-%d")
+                    else tr("{date} {time} 更新", date=time.strftime("%m-%d", stamp),
+                            time=time.strftime("%H:%M", stamp)))
+        self.age_label.setText(text)
 
     def render(self, reading, config, stale=False):
         self.reading = reading
@@ -235,9 +259,19 @@ class DeviceCard(QFrame):
         self.bar.setStyleSheet(f"QProgressBar{{background:{c['track']};border:0;border-radius:2px;}}"
                               f"QProgressBar::chunk{{background:{color};border-radius:2px;}}")
         waiting = any(word in reading.error for word in ("未回复", "休眠", "没有回复"))
-        state = ("上次读取" if stale else "正在充电" if reading.charging else
-                 "电量偏低" if low else "已连接" if level is not None else
-                 "正在读取" if not reading.error else "等待唤醒" if waiting else "未连接")
+        if stale:
+            state = "上次读取"
+        elif reading.error:
+            state = "等待唤醒" if waiting else "未连接"
+        elif reading.charging:
+            state = "正在充电"
+        elif low:
+            state = "电量偏低"
+        elif level is not None:
+            state = "已连接"
+        else:
+            state = "正在读取"
+        self.set_age()
         self.state_text.setText(state)
         self.state_text.setStyleSheet(f"color:{color if low else c['muted']};")
         self.setToolTip(translate_message(reading.error) if reading.error else "")
@@ -617,8 +651,6 @@ class Panel(QWidget):
         self.show()
         self.raise_()
         self.activateWindow()
-        if time.time() - self.controller.last_updated > 10:
-            self.controller.refresh()
         if not settings:
             self.restart_dismiss()
 
@@ -658,8 +690,14 @@ class Controller(QObject):
         self.app.setApplicationDisplayName(tr("电量岛"))
         self.policy = AlertPolicy()
         self.readings = {key: Reading(key, *value) for key, value in MODELS.items()}
-        self.stale = False
-        self.stale_keys = set()
+        self.last_path = self.data_dir / "last.json"
+        cached = load_last(self.last_path)
+        self.readings.update(cached)
+        self.next_deadline = 0.0
+        # Values restored from disk stay marked "last reading" until this run
+        # confirms them, so an old percentage is never shown as connected.
+        self.stale_keys = set(cached)
+        self.stale = bool(self.stale_keys)
         self.last_updated = 0
         self.last_error = ""
         self.tray = QSystemTrayIcon(app_icon(), self)
@@ -689,6 +727,9 @@ class Controller(QObject):
         self.refresh_timer = QTimer(self)
         self.refresh_timer.setSingleShot(True)
         self.refresh_timer.timeout.connect(self.refresh_due)
+        self.ticker = QTimer(self)
+        self.ticker.setInterval(1000)
+        self.ticker.timeout.connect(self.tick)
         self.app.aboutToQuit.connect(self.cleanup)
         self.server.newConnection.connect(self.connection)
         if not args.snapshot:
@@ -696,6 +737,8 @@ class Controller(QObject):
             self.wake_monitor = WakeMonitor(app, int(self.panel.winId()), self.request_wake_refresh,
                                             lambda: self.readings, lambda: self.poller.active)
             self.tray.show()
+            self.ticker.start()
+            self.update_presentation()
             QTimer.singleShot(0, self.refresh)
         if not args.background and not args.snapshot and not args.smoke_test:
             QTimer.singleShot(100, self.panel.reveal)
@@ -730,8 +773,15 @@ class Controller(QObject):
         self.start_reading(list(MODELS))
 
     def schedule_next(self):
-        if not self.closing and not self.args.snapshot:
-            self.refresh_timer.start(self.retry_schedule.delay_ms())
+        if self.closing:
+            return
+        if self.args.snapshot:
+            self.next_deadline = time.monotonic() + self.config["interval"]
+        else:
+            delay = self.retry_schedule.delay_ms()
+            self.refresh_timer.start(delay)
+            self.next_deadline = time.monotonic() + delay / 1000
+        self.update_footer()
 
     def refresh_due(self):
         if self.closing:
@@ -748,8 +798,9 @@ class Controller(QObject):
     def start_reading(self, keys):
         self.refresh_timer.stop()
         if self.poller.start(keys):
+            self.next_deadline = 0
             self.panel.refresh_button.setEnabled(False)
-            self.panel.updated_label.setText("正在更新…")
+            self.panel.updated_label.setText(tr("正在更新…"))
 
     def request_wake_refresh(self, key=None):
         if self.closing:
@@ -783,8 +834,12 @@ class Controller(QObject):
             self.stale_keys.discard(reading.key)
         self.stale = bool(self.stale_keys)
         if readings:
+            fresh = [r for r in readings if r.level is not None]
+            readings = [merge_reading(self.readings.get(r.key), r) for r in readings]
             self.readings.update({r.key: r for r in readings})
             self.last_updated = time.time()
+            if fresh:
+                save_last(self.last_path, self.readings)
             warnings = self.policy.evaluate(readings, self.config)
             if warnings and not self.args.snapshot:
                 message = "\n".join(tr("{device}剩余 {level}%", device=tr(r.title), level=r.level) for r in warnings)
@@ -809,12 +864,26 @@ class Controller(QObject):
                         "tool_window": bool(ex_style & 0x80), "app_window": bool(ex_style & 0x40000)})
             QTimer.singleShot(200, self.app.quit)
 
+    def update_footer(self):
+        if self.poller.active:
+            text = tr("正在更新…")
+        elif self.next_deadline:
+            remaining = max(0, int(self.next_deadline - time.monotonic() + 0.999))
+            text = tr("下次刷新 {time}", time=f"{remaining // 60:02d}:{remaining % 60:02d}")
+        else:
+            text = tr("正在读取")
+        self.panel.updated_label.setText(text)
+
+    def tick(self):
+        self.update_footer()
+        for card in self.panel.cards.values():
+            card.set_age()
+
     def update_presentation(self, error=""):
         self.last_error = error
         for key, card in self.panel.cards.items():
             card.render(self.readings[key], self.config, key in self.stale_keys)
-        self.panel.updated_label.setText("上次更新 " + time.strftime("%H:%M", time.localtime(self.last_updated))
-                                        if self.last_updated else "尚未读取到电量")
+        self.update_footer()
         self.panel.notice.setText(error or ("提醒已暂停 30 分钟" if time.time() < self.policy.snoozed_until else ""))
         self.panel.notice.setVisible(bool(self.panel.notice.text()))
         self.panel.resize_to_content()

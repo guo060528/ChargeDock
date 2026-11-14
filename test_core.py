@@ -2,7 +2,12 @@ import unittest
 
 import rapoo_proto
 import vgn_proto
-from core import AlertPolicy, Reading, defaults, validate_config
+import json
+import tempfile
+from pathlib import Path
+
+from core import (AlertPolicy, Reading, defaults, load_last, merge_reading,
+                  save_last, validate_config)
 
 
 def reading(level, key="mouse", charging=False, error=""):
@@ -62,6 +67,27 @@ class AlertTests(unittest.TestCase):
         self.assertEqual(value["dismiss_seconds"], 12)
         self.assertEqual(value["alerts"]["mouse"]["threshold"], 99)
         self.assertEqual(value["alerts"]["keyboard"]["threshold"], 1)
+
+
+class LastReadingTests(unittest.TestCase):
+    def test_failed_read_keeps_previous_level_and_timestamp(self):
+        previous = Reading("mouse", "雷柏 VT3S", "RAPOO VT3S", 50, False, updated=1000)
+        failed = Reading("mouse", "雷柏 VT3S", "RAPOO VT3S", None, False, error="鼠标休眠或未连接")
+        merged = merge_reading(previous, failed)
+        self.assertEqual((merged.level, merged.updated, merged.error), (50, 1000, "鼠标休眠或未连接"))
+        self.assertEqual(merge_reading(previous, reading(35)).level, 35)
+
+    def test_saved_value_round_trips_and_bad_files_are_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "last.json"
+            save_last(path, {"mouse": reading(50), "keyboard": Reading("keyboard", "k", "m", None)})
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(set(stored), {"mouse"})
+            self.assertEqual(load_last(path)["mouse"].level, 50)
+            self.assertEqual(load_last(Path(folder) / "missing.json"), {})
+            for broken in ('[]', '{"mouse": {"level": 150}}', '{"mouse": {"level": "50"}}', 'nope'):
+                path.write_text(broken, encoding="utf-8")
+                self.assertEqual(load_last(path), {})
 
 
 class RapooTests(unittest.TestCase):

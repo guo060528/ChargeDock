@@ -100,6 +100,42 @@ class AlertPolicy:
         return notifications
 
 
+def merge_reading(previous: Reading | None, current: Reading) -> Reading:
+    """Keep showing the last known level when a new read returned no value."""
+    if current.level is not None or previous is None or previous.level is None:
+        return current
+    return Reading(current.key, current.title, current.model, previous.level, previous.charging,
+                   previous.approximate, current.error, previous.updated)
+
+
+def load_last(path: Path) -> dict:
+    """One stored value per device, so a sleeping mouse still has something to show."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    result = {}
+    for key in MODELS:
+        item = raw.get(key) if isinstance(raw, dict) else None
+        if not isinstance(item, dict):
+            continue
+        level = item.get("level")
+        if type(level) is not int or not 0 <= level <= 100:
+            continue
+        updated = item.get("updated")
+        result[key] = Reading(key, *MODELS[key], level, item.get("charging") is True,
+                              item.get("approximate") is True, "", updated if type(updated) in (int, float) else 0)
+    return result
+
+
+def save_last(path: Path, readings) -> None:
+    data = {key: {"level": value.level, "charging": value.charging,
+                  "approximate": value.approximate, "updated": value.updated}
+            for key, value in readings.items() if value.level is not None}
+    if data:
+        atomic_json(path, data)
+
+
 def read_all(keys=None) -> list[Reading]:
     import rapoo_proto
     import vgn_proto

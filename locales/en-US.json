@@ -70,5 +70,10 @@
   "未找到雷柏 2.4G 接收器，请检查鼠标接收器是否插好": "Rapoo 2.4G receiver not found; check that the mouse receiver is plugged in",
   "未找到 VXE V87 2.4G 接收器，请检查键盘接收器是否插好": "VXE V87 2.4G receiver not found; check that the keyboard receiver is plugged in",
   "键盘未回复，请按一下键盘唤醒后刷新": "The keyboard did not respond; press a key to wake it and refresh",
-  "每轮低电量只提醒一次。": "Only one reminder per low-battery episode."
+  "每轮低电量只提醒一次。": "Only one reminder per low-battery episode.",
+  "下次刷新 {time}": "Refresh in {time}",
+  "刚刚更新": "Updated just now",
+  "{n} 分钟前更新": "Updated {n} min ago",
+  "{time} 更新": "Updated {time}",
+  "{date} {time} 更新": "Updated {date} {time}"
 }
