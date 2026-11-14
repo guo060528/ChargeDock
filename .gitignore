@@ -12,3 +12,4 @@ settings.json
 .pytest_cache/
 .idea/
 .vscode/
+/tmp*/
