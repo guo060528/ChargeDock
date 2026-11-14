@@ -1,92 +1,171 @@
 # 电量岛 · ChargeDock
 
-一个安静的 Windows 外设电量工具。单个托盘图标，点击在右下角展开临时窗口。
+一个安静的 Windows 外设电量工具：单个托盘图标，点击在屏幕右下角展开一张临时卡片，显示 **雷柏 VT3S 鼠标** 和 **VXE V87 键盘** 的电量与充电状态。
 
-基于 [yszyszysz233/2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer) 的 Windows HID 底层开发；ROG 和耳机电量协议分别参考 G-Helper 与 HeadsetControl。具体代码来源、参考版本和许可证说明见 [ATTRIBUTION.md](ATTRIBUTION.md) 与 [LICENSING.md](LICENSING.md)。
+| 浅色 | 深色 |
+| --- | --- |
+| ![浅色界面](docs/preview-light.png) | ![深色界面](docs/preview-dark.png) |
 
-![电量岛浅色界面](docs/preview-light.png)
+![设置页](docs/preview-settings.png)
+
+## 功能
+
+- 单个托盘图标，左键展开/收起浮窗；不创建任务栏窗口。
+- 两张设备卡片：百分比、充电状态、可选的低电量提醒。
+- 鼠标、键盘各自独立开启提醒，阈值 1–99%，默认 20%。
+- 设备休眠显示“等待唤醒”，不当作 0% 处理，也不触发提醒。
+- 设备活动或重新连接、电脑从睡眠恢复时自动补读。
+- 读取失败按 5、10、20、40、80、160、300 秒退避，只重试失败的设备。
+- 内置简体中文、日语、英语、韩语，设置页即时切换。
+- 浅色/深色跟随 Windows 应用主题；可选开机启动。
+- 只在本机读取设备，无联网、无遥测、无上传。
+
+## 支持设备
+
+| 设备 | 接口 | 读取方式 |
+| --- | --- | --- |
+| 雷柏 VT3S（2.4G） | 接收器 `24AE:1411`；插线直连 `24AE:4611` | 监听接收器周期性发出的 0x07 遥测报文 |
+| VXE V87（VGN，CompX 方案） | 2.4G 接收器 `320F:5088` | 发送只读电量查询命令 |
+
+- 两台设备均在本机实测通过（鼠标 33%、键盘 84%）。
+- 雷柏鼠标的报文由接收器主动发送，程序只监听、不发送任何命令，可与官方 A HUB 同时运行。
+- 键盘只做电量查询，不修改灯光、按键、DPI 或其他设置。
+- 未列出的型号不代表已支持；本程序不做通用设备识别，也没有蓝牙电量读取。
+
+## 快速开始
+
+### 直接运行打包好的程序
+
+双击 `ChargeDock.exe` 即可，不需要安装 Python。再次运行只会唤出已有窗口，不会出现第二个图标。
+
+设置保存在 `%LOCALAPPDATA%\ChargeDock\settings.json`，首次运行自动创建。启用开机启动后请保持 EXE 路径不变。
+
+### 从源码运行
+
+Windows 64 位，Python 3.11+：
+
+```text
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python chargedock.py
+```
+
+### 打包 EXE
+
+```text
+.venv\Scripts\python -m pip install -r requirements-build.txt
+.venv\Scripts\python -m PyInstaller --noconfirm ChargeDock.spec
+```
+
+生成的 `dist\ChargeDock.exe` 为单文件，包含 Python 与 Qt 运行库。
 
 ## 使用
-
-双击 `ChargeDock.exe`，不需要安装 Python。再次运行只会打开已有窗口，不会再创建图标。
 
 - 左键托盘图标：展开或收起电量窗口。
 - 点击窗口外、按 Esc 或超过设定时间：自动收起；鼠标停在窗口内时不会自动关闭。
 - 右键托盘图标：打开设置、立即刷新、暂停提醒 30 分钟或退出。
-- 刷新间隔和收起时间使用整块菜单按钮，点击任意位置即可展开选择。
-- 设置立即保存；浅色/深色外观跟随 Windows 应用主题。
-- 内置简体中文、日语、英语、韩语，默认跟随系统；设置页可即时切换语言。
-- 可选开机启动，默认关闭。启用后请保持 EXE 路径不变。
+- 设置立即保存；刷新间隔默认 60 秒，可调 30 秒、1 分钟、2 分钟、5 分钟。
 
-## 三台设备
+## 电量读取原理
 
-| 设备 | 接口 | 显示 |
-| --- | --- | --- |
-| ROG 魔刃 X / CHAKRAM X | 0B05:1A1A（本机实测）/ 1A18 | 百分比、充电状态 |
-| ROG 夜魔 / AZOTH | OMNI 0B05:1ACE（本机实测）/ 1A83 / 1A85 | 百分比、充电状态 |
-| SteelSeries Arctis Nova Pro Wireless | 基站 1038:12E0（本机实测）/ 12E5 | 近似百分比、充电或离线状态 |
+**雷柏 VT3S**：接收器周期性发送 19 字节的 0x07 输入报文，第 9 字节为电量（0–100），第 8 字节含充电标志，同一报文还携带 DPI 与档位信息。程序打开对应 HID 接口后只做读取，不写设备；鼠标休眠时接收器停止发送，动一下鼠标报文就会恢复。
 
-耳机通过基站查询，按设备上报的 0–8 档换算，显示“约 XX%”。本版本不支持蓝牙读取，未列出的型号不代表已支持。USB 和原装夜魔无线等未在本机连接的变体按公开协议实现，尚未真机验证。
+**VXE V87**：向 `320F:5088` 的 UsagePage `0xFF1C` / Usage `0x0092` 接口写入 `04 00 00 1A 06 …` 查询命令，回复第 9 字节为电量、第 10 字节为充电状态。写入内容固定，不涉及任何配置修改。
 
-## 唤醒后自动更新
+两种协议都要求报告缓冲区首字节为 Report ID（WebHID API 不包含该字节，因此网上的示例往往有 1 字节偏移）。
 
-- 鼠标、键盘闲置 20 秒后的首次活动，或已知离线设备的首次活动，会在约 0.65 秒后补读电量。
-- 只根据设备活动通知判断，不读取、保存或分析按键内容。连续操作不会不断刷新；重复通知会合并，正在读取时会等待完成再补读。
-- 设备重新连接、电脑从睡眠恢复时自动补读。打开窗口时，若距上次更新超过 10 秒，也会补读。
-- 设备读取失败后，只重试到期的设备，按 5、10、20、40、80、160 秒递增，之后最多每 300 秒重试。读取成功后恢复设置中的正常刷新间隔。
-- 鼠标、键盘或耳机的活动/重连通知只解除对应设备的退避；系统恢复和手动刷新立即查询全部设备。移动鼠标不会重置耳机的重试间隔。
-- 这里根据设备活动判断可能的唤醒，不能直接获知所有固件内部的睡眠状态。
+## 唤醒与重试
+
+- 根据 Windows 原始输入（RAWINPUT）判断设备活动，只读取 `RAWINPUTHEADER`，不读取、保存或分析按键内容。
+- 闲置 20 秒后的首次活动，或已知离线设备的首次活动，约 0.65 秒后补读电量。
+- 连续操作不会不断刷新；重复通知会合并，正在读取时等完成后再补读。
+- 读取失败后只重试到期的设备，退避到 300 秒上限；读取成功后恢复设置的正常刷新间隔。
+- 鼠标或键盘的活动/重连通知只解除对应设备的退避；手动刷新和系统恢复立即查询两台设备。
+- 判断依据是设备活动与系统通知，无法直接得知固件内部的睡眠状态。
 
 ## 低电量提醒
 
-- 只对鼠标和键盘提醒，耳机始终不提醒。
-- 鼠标、键盘可以分别开启或关闭提醒，阈值各自可调 1–99%，默认 20%。
-- 电量小于或等于阈值时显示一次 Windows 通知，不强行打开电量窗口。
-- 同一次低电量状态不会在每轮刷新时重复提醒。开始充电，或电量恢复到阈值以上 5 个百分点后，才重新允许提醒。
+- 电量小于或等于阈值时显示一次 Windows 通知，不强行打开窗口。
+- 同一次低电量状态不会每轮重复提醒；开始充电，或电量回升到阈值以上 5 个百分点后重新允许提醒。
 - 充电中、未连接、无效电量和读取失败不会触发提醒。
-- 提示音默认关闭，可在设置中开启；Windows 自身通知和勿扰设置仍由系统控制。
-- 程序重启后，若设备仍处于低电量，会在首次成功读取后提醒一次。
-
-## 奥创电量浮窗
-
-设置中提供“关闭显示”和“打开显示”，操作时会弹出 Windows 管理员授权提示。
-
-- 关闭：仅结束 `AcPowerNotification.exe`，并在原目录将其改名为 `AcPowerNotification.exe.disabled` 保留。
-- 打开：恢复该文件，并启动原奥创通知程序。
-- 不停止奥创主服务，不修改文件权限、不删除文件。
-- “打开显示”不会修复奥创组件本身的未响应问题。
-- 奥创升级可能恢复原程序。如果原程序和备份同时存在，本软件会停止更改并说明原因，保留两份文件。
-- 固定目标目录：`C:\Program Files (x86)\ASUS\ArmouryDevice\dll\AcPowerNotification`。
+- 提示音默认关闭，可在设置中开启；系统通知与勿扰设置仍由 Windows 控制。
+- 程序重启后若设备仍处于低电量，会在首次成功读取后提醒一次。
 
 ## 稳定性与数据
 
-界面进程不直接进行 HID 读写。读取在独立子进程中运行，超过 9 秒会结束本次读取并保留上次电量，标注“上次读取”，避免设备无响应拖住窗口。
+- 界面进程不直接做 HID 读写。读取在独立子进程中运行，超过 9 秒结束本次读取并保留上次电量，标注“上次读取”。
+- 每轮 HID 接口只枚举一次并共享结果，下一轮重新枚举，避免拔插后长期持有失效路径。
+- 所有设备错误、重试时间与“上次读取”标记分别维护。
+- 设置只写入 `%LOCALAPPDATA%\ChargeDock\settings.json`；读取过程的中间文件用完即删。
 
-只在本机读取设备，没有联网、遥测或上传。刷新间隔默认 60 秒，可调 30 秒、1 分钟、2 分钟、5 分钟。
+## 常见问题
 
-每轮 HID 接口只枚举一次并共享结果，下一轮重新枚举，避免跨轮路径缓存失效。不同设备的错误、重试时间和上次读取标记分别维护；协议通信仍保持串行。优化测量和打包范围见 [PERFORMANCE.md](PERFORMANCE.md)。
+**鼠标显示“等待唤醒”或“休眠”**
+2.4G 接收器只在鼠标活动时发送电量报文。动一下鼠标再点刷新即可；这不代表鼠标没电或没连接。
 
-设置保存在 `%LOCALAPPDATA%\ChargeDock\settings.json`。正常读取的中间文件在使用后清除。开机启动设置只在用户手动切换时更改。
+**和 A HUB 同时开会不会冲突？**
+不会。本程序对雷柏接收器只读不写，A HUB 可以同时运行。
 
-## 源码与构建
+**显示的电量和 A HUB 差几个百分点**
+电量取自接收器 0x07 报文的第 9 字节，两者刷新时机和换算可能略有差异，属正常范围；本机实测为 33%（A HUB 同期 36%）。
 
-想改设备名称、显示顺序、适配自己的设备或扩展提醒，请先阅读 [设备与提醒适配指南](ADAPTATION.md)。交给 AI 修改时，可直接使用指南内的提问模板。新增语言及界面文案见 [语言接口说明](LOCALIZATION.md)。当前尚未提供任意设备的图形化 DIY 添加功能。
+**键盘不回复**
+先按一下键盘唤醒；若提示“无法写入查询命令”，请关闭可能占用该 HID 接口的程序（如键盘驱动软件）后重试。
 
-Windows 64 位，Python 3.11：
+**开机启动失效**
+启用后移动或重命名了 EXE。重新在设置中关闭再开启一次即可写入新路径。
+
+**改了设备名称/顺序/提醒**
+见 [设备与提醒适配指南](ADAPTATION.md)；新增界面语言见 [语言接口说明](LOCALIZATION.md)。
+
+## 已知限制
+
+- 仅适配上表中的两款设备；其他型号、蓝牙设备、2.4G 通用接收器的多设备切换均未验证。
+- 雷柏电量为接收器遥测值，可能与厂商软件显示相差几个百分点。
+- 协议通信保持串行，避免同时向同一接收器发送命令。
+- 唤醒判断基于 Windows 设备活动，无法直接读取固件睡眠状态。
+
+## 开发
 
 ```text
-python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements-build.txt
-.venv\Scripts\python -m unittest discover -p "test_*.py" -v
-.venv\Scripts\python -m PyInstaller --noconfirm ChargeDock.spec
+chargedock.py        入口（--once、--snapshot、--smoke-test、--poll-key 等调试参数）
+core.py              设备定义、读取调度与设置
+rapoo_proto.py       雷柏 0x07 遥测解析（只读）
+vgn_proto.py         VXE / CompX 电量查询（只读）
+hid_win.py           上游 Windows HID 底层（SetupAPI + ctypes）
+polling.py           逐设备退避
+wake_monitor.py      RAWINPUT 设备活动检测
+ui.py                托盘、浮窗、设置页
+i18n.py / locales/   四国语言
+startup.py           HKCU 开机启动
 ```
 
-`assets/app.svg` 是可编辑的原创矢量图标，`app.png`、`app.ico` 是导出文件。界面符号也由 SVG 路径绘制。
+调试：
 
-## 来源
+```text
+python chargedock.py --once                      # 读取一次并输出 JSON
+python chargedock.py --snapshot out.png          # 渲染界面截图
+python chargedock.py --smoke-test out.json       # 托盘/唤醒/读取自检
+```
 
-- Windows HID 底层：[yszyszysz233/2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer)。
-- ROG 协议参考：[seerge/g-helper](https://github.com/seerge/g-helper)。
-- 赛睿耳机协议参考：[Sapd/HeadsetControl](https://github.com/Sapd/HeadsetControl)。
+测试（67 项，含界面与国际化）：
 
-完整引用和固定版本链接见 [ATTRIBUTION.md](ATTRIBUTION.md)。第三方运行库说明见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)，测试范围见 [VALIDATION.md](VALIDATION.md)。
+```text
+python -m unittest discover -p "test_*.py" -v
+```
+
+测试范围与实机验证记录见 [VALIDATION.md](VALIDATION.md)，读取与打包优化见 [PERFORMANCE.md](PERFORMANCE.md)。
+
+## 来源与致谢
+
+本项目是个人适配版本，基于：
+
+- [SgZincanya/ChargeDock](https://github.com/SgZincanya/ChargeDock)（本项目改造的上游）
+- [yszyszysz233/2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer)（Windows HID 底层）
+
+电量协议参考：
+
+- 雷柏：[Ferris-echo/RazerBatteryTray](https://github.com/Ferris-echo/RazerBatteryTray)（含 rapoo-tray，MIT）
+- VXE / CompX：VGN HUB 网页驱动与 [HaloBattery](https://github.com/HeyOkay/HaloBattery) 的 ATK V75X 条目
+
+完整引用、固定版本链接和许可范围见 [ATTRIBUTION.md](ATTRIBUTION.md)、[LICENSING.md](LICENSING.md) 与 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。

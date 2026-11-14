@@ -23,7 +23,7 @@ class TranslationTests(unittest.TestCase):
 
     def test_four_catalogues_have_the_same_keys_and_placeholders(self):
         source = i18n.catalogue("zh-CN")
-        self.assertGreaterEqual(len(source), 100)
+        self.assertGreaterEqual(len(source), 60)
         fields = lambda text: {field for _, field, _, _ in string.Formatter().parse(text) if field}
         for code in ("zh-CN", "ja-JP", "en-US", "ko-KR"):
             catalogue = i18n.catalogue(code)
@@ -91,29 +91,28 @@ class LanguageUiTests(unittest.TestCase):
             choice.setCurrentIndex(choice.findData(code))
             self.assertEqual(self.panel.heading.text(), i18n.tr("偏好设置"))
             self.assertEqual(self.controller.menu.actions()[0].text(), i18n.tr("显示电量"))
-            self.assertEqual(self.panel.asus_disable.text(), i18n.tr("关闭显示"))
             self.assertEqual(load_config(self.controller.config_path)["language"], code)
             self.assertEqual(len(self.controller.findChildren(QSystemTrayIcon)), 1)
 
     def test_language_switch_preserves_readings_and_does_not_alert_or_poll(self):
-        self.controller.receive([Reading("mouse", "魔刃 X", "", 74),
-            Reading("keyboard", "夜魔", "", 50), Reading("headset", "赛睿耳机", "", 75, approximate=True)], "")
+        self.controller.receive([Reading("mouse", "雷柏 VT3S", "", 74),
+            Reading("keyboard", "VXE V87", "", 50)], "")
         with patch.object(self.controller.tray, "showMessage") as alert, \
              patch.object(self.controller.poller, "start") as poll:
             self.controller.setting("language", "en-US")
             alert.assert_not_called(); poll.assert_not_called()
-        self.assertEqual(self.panel.cards["headset"].percentage.text(), "~ 75%")
+        self.assertEqual(self.panel.cards["keyboard"].percentage.text(), "50%")
         self.assertEqual(self.panel.cards["mouse"].state_text.text(), "Connected")
-        self.assertEqual(self.panel.cards["headset"].title.text(), "Headset")
+        self.assertEqual(self.panel.cards["mouse"].title.text(), "Rapoo VT3S")
         self.assertEqual(self.panel.language_choice.currentData(), "en-US")
-        self.assertIn("Chakram X: 74%", self.controller.tray.toolTip())
+        self.assertIn("Rapoo VT3S: 74%", self.controller.tray.toolTip())
 
     def test_runtime_errors_are_retranslated(self):
-        self.panel.settings_status.setText("未更改成功：未找到奥创电量通知组件")
+        self.panel.settings_status.setText("读取失败：OS error 5")
         self.controller.setting("language", "en-US")
         # The explicit language change writes its own saved confirmation.
-        self.panel.settings_status.setText("未更改成功：未找到奥创电量通知组件")
-        self.assertEqual(self.panel.settings_status.text(), "Change failed: Armoury Crate battery component not found")
+        self.panel.settings_status.setText("读取失败：OS error 5")
+        self.assertEqual(self.panel.settings_status.text(), "Read failed: OS error 5")
 
 
 if __name__ == "__main__":

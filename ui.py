@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QCombo
     QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton,
     QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
-import asus_control
+import startup
 from core import (AlertPolicy, MODELS, Reading, atomic_json, load_config,
                    read_all, read_poll_file, user_data_dir)
 from icons import ROOT, app_icon, symbol
@@ -176,8 +176,7 @@ class MenuChoice(QPushButton):
 
 
 class DeviceCard(QFrame):
-    SUBTITLES = {"mouse": "CHAKRAM X · 2.4G", "keyboard": "AZOTH · OMNI",
-                 "headset": "Nova Pro Wireless · 2.4G"}
+    SUBTITLES = {"mouse": "VT3S · 2.4G", "keyboard": "V87 · 2.4G"}
 
     def __init__(self, key):
         super().__init__()
@@ -241,8 +240,7 @@ class DeviceCard(QFrame):
                  "正在读取" if not reading.error else "等待唤醒" if waiting else "未连接")
         self.state_text.setText(state)
         self.state_text.setStyleSheet(f"color:{color if low else c['muted']};")
-        self.setToolTip(translate_message(reading.error) if reading.error else tr(
-            "耳机按 0–8 档换算，显示近似电量；耳机不发送低电量提醒。") if reading.approximate else "")
+        self.setToolTip(translate_message(reading.error) if reading.error else "")
         self.setAccessibleName(f"{tr(reading.title)} {self.percentage.text()} {tr(state)}")
 
 
@@ -461,7 +459,7 @@ class Panel(QWidget):
             self.thresholds[key], self.switches[key] = spin, switch
             alarm_layout.addLayout(row)
         layout.addWidget(alarm_box)
-        hint = label("每轮低电量只提醒一次。耳机仅显示电量。", "caption")
+        hint = label("每轮低电量只提醒一次。", "caption")
         hint.setWordWrap(True)
         layout.addWidget(hint)
         for title, name, choices in (
@@ -494,7 +492,7 @@ class Panel(QWidget):
         language_row.addWidget(self.language_choice)
         layout.addLayout(language_row)
         for title, name, checked in (("提醒时播放提示音", "sound", self.controller.config["sound"]),
-                                      ("登录时自动启动", "startup", asus_control.startup_enabled())):
+                                      ("登录时自动启动", "startup", startup.startup_enabled())):
             row = QHBoxLayout()
             caption = label(title)
             caption.setWordWrap(True)
@@ -506,31 +504,6 @@ class Panel(QWidget):
                 self.startup_switch = switch
             row.addWidget(switch)
             layout.addLayout(row)
-        layout.addWidget(label("奥创电量浮窗", "section"))
-        asus_box = QFrame()
-        asus_box.setObjectName("settingsGroup")
-        group = QVBoxLayout(asus_box)
-        group.setContentsMargins(13, 12, 13, 12)
-        group.setSpacing(9)
-        self.asus_state = label("", "body")
-        self.asus_hint = label("只控制电量浮窗，更改时需要管理员授权。", "caption")
-        self.asus_hint.setWordWrap(True)
-        group.addWidget(self.asus_state)
-        group.addWidget(self.asus_hint)
-        buttons = QHBoxLayout()
-        self.asus_disable = QPushButton("关闭显示")
-        self.asus_enable = QPushButton("打开显示")
-        self.asus_disable.setProperty("sourceText", "关闭显示")
-        self.asus_enable.setProperty("sourceText", "打开显示")
-        for button in (self.asus_disable, self.asus_enable):
-            button.setMinimumHeight(34)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.asus_disable.clicked.connect(lambda: self.controller.change_asus("disable"))
-        self.asus_enable.clicked.connect(lambda: self.controller.change_asus("enable"))
-        buttons.addWidget(self.asus_disable)
-        buttons.addWidget(self.asus_enable)
-        group.addLayout(buttons)
-        layout.addWidget(asus_box)
         self.settings_status = label("设置即时保存", "caption")
         self.settings_status.setWordWrap(True)
         layout.addWidget(self.settings_status)
@@ -554,7 +527,6 @@ class Panel(QWidget):
                     widget.setToolTip(tr(widget.property("sourceTip")))
             if widget.property("sourceHelp"):
                 widget.setToolTip(tr(widget.property("sourceHelp")))
-        self.update_asus_state()
         self.resize_to_content()
 
     def apply_theme(self, theme=None):
@@ -618,16 +590,7 @@ class Panel(QWidget):
         self.heading.setText("偏好设置")
         self.tagline.setText("按你的习惯，安静地工作")
         self.dismiss.stop()
-        self.update_asus_state()
         self.resize_to_content()
-
-    def update_asus_state(self):
-        state = asus_control.status()
-        self.asus_state.setText({"enabled": "奥创浮窗组件：已启用", "disabled": "奥创浮窗组件：已关闭",
-                                "missing": "未安装奥创电量浮窗组件", "conflict": "奥创更新后存在两份组件，暂不更改"}[state])
-        pending = self.controller.admin_result is not None
-        self.asus_disable.setEnabled(not pending and state in ("enabled", "disabled"))
-        self.asus_enable.setEnabled(not pending and state in ("enabled", "disabled"))
 
     def resize_to_content(self):
         screen = self.screen() or QApplication.primaryScreen()
@@ -699,8 +662,6 @@ class Controller(QObject):
         self.stale_keys = set()
         self.last_updated = 0
         self.last_error = ""
-        self.admin_result = None
-        self.admin_started = 0
         self.tray = QSystemTrayIcon(app_icon(), self)
         self.panel = Panel(self)
         self.panel.apply_theme(args.snapshot_theme if args.snapshot else None)
@@ -728,8 +689,6 @@ class Controller(QObject):
         self.refresh_timer = QTimer(self)
         self.refresh_timer.setSingleShot(True)
         self.refresh_timer.timeout.connect(self.refresh_due)
-        self.admin_timer = QTimer(self)
-        self.admin_timer.timeout.connect(self.check_admin)
         self.app.aboutToQuit.connect(self.cleanup)
         self.server.newConnection.connect(self.connection)
         if not args.snapshot:
@@ -901,11 +860,11 @@ class Controller(QObject):
             return
         if name == "startup":
             try:
-                asus_control.set_startup(value)
+                startup.set_startup(value)
                 self.panel.settings_status.setText("开机启动已开启" if value else "开机启动已关闭")
             except (OSError, RuntimeError) as exc:
                 self.panel.startup_switch.blockSignals(True)
-                self.panel.startup_switch.setChecked(asus_control.startup_enabled())
+                self.panel.startup_switch.setChecked(startup.startup_enabled())
                 self.panel.startup_switch.blockSignals(False)
                 self.panel.settings_status.setText(str(exc))
             return
@@ -921,40 +880,6 @@ class Controller(QObject):
         self.panel.notice.show()
         self.panel.resize_to_content()
 
-    def change_asus(self, action):
-        if self.admin_result:
-            return
-        if action == "disable" and asus_control.status() == "disabled":
-            self.panel.settings_status.setText("奥创电量浮窗已经关闭，无需重复操作")
-            return
-        result = self.data_dir / f"asus-{uuid.uuid4().hex}.json"
-        try:
-            asus_control.request_admin(action, result)
-            self.admin_result = result
-            self.admin_started = time.monotonic()
-            self.panel.settings_status.setText("等待管理员授权及操作结果…")
-            self.panel.update_asus_state()
-            self.admin_timer.start(500)
-        except OSError as exc:
-            self.panel.settings_status.setText(str(exc))
-
-    def check_admin(self):
-        if self.admin_result and self.admin_result.exists():
-            try:
-                value = json.loads(self.admin_result.read_text(encoding="utf-8"))
-                self.panel.settings_status.setText(value["message"])
-                self.admin_result.unlink(missing_ok=True)
-            except (OSError, ValueError, KeyError):
-                self.panel.settings_status.setText("无法读取操作结果，请检查浮窗组件状态")
-            self.admin_result = None
-            self.admin_timer.stop()
-            self.panel.update_asus_state()
-        elif time.monotonic() - self.admin_started > 120:
-            self.admin_result = None
-            self.admin_timer.stop()
-            self.panel.settings_status.setText("等待超时，可重新打开设置查看状态")
-            self.panel.update_asus_state()
-
     def cleanup(self):
         if self.closing:
             return
@@ -964,7 +889,6 @@ class Controller(QObject):
             self.wake_monitor.close()
             self.wake_monitor = None
         self.refresh_timer.stop()
-        self.admin_timer.stop()
         self.poller.stop()
         self.tray.hide()
         self.panel.hide()

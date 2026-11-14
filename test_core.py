@@ -1,10 +1,8 @@
-import tempfile
 import unittest
-from pathlib import Path
-from unittest.mock import patch
 
-import asus_control
-from core import AlertPolicy, Reading, defaults, parse_headset, validate_config
+import rapoo_proto
+import vgn_proto
+from core import AlertPolicy, Reading, defaults, validate_config
 
 
 def reading(level, key="mouse", charging=False, error=""):
@@ -29,9 +27,6 @@ class AlertTests(unittest.TestCase):
         self.config["alerts"]["mouse"]["threshold"] = 30
         values = self.policy.evaluate([reading(25), reading(25, "keyboard")], self.config)
         self.assertEqual([r.key for r in values], ["mouse"])
-
-    def test_headset_never_alerts(self):
-        self.assertEqual(self.policy.evaluate([reading(0, "headset")], self.config), [])
 
     def test_disabled_and_charging_devices_do_not_alert(self):
         self.config["alerts"]["mouse"]["enabled"] = False
@@ -69,64 +64,71 @@ class AlertTests(unittest.TestCase):
         self.assertEqual(value["alerts"]["keyboard"]["threshold"], 1)
 
 
-class HeadsetTests(unittest.TestCase):
+class RapooTests(unittest.TestCase):
     @staticmethod
-    def packet(code, state=8):
-        result = bytearray(64)
-        result[:2] = b"\x06\xb0"
-        result[6], result[15] = code, state
+    def packet(level=36, charging=False, mode=0x10):
+        result = bytearray(19)
+        result[0] = 0x07
+        result[1] = mode
+        result[2] = 3
+        result[3], result[4] = 0x40, 0x06  # 1600 DPI
+        result[5], result[6] = 0x40, 0x06
+        result[7] = 0x02 if charging else 0x01
+        result[8] = level
+        result[17] = 7
         return bytes(result)
 
-    def test_nine_steps(self):
-        for raw, percent in enumerate((0, 13, 25, 38, 50, 63, 75, 88, 100)):
-            self.assertEqual(parse_headset(self.packet(raw)), (percent, False, ""))
+    def test_percentage_and_charge_flag(self):
+        parsed = rapoo_proto.parse_status(self.packet(36))
+        self.assertEqual((parsed.level, parsed.charging), (36, False))
+        self.assertTrue(rapoo_proto.parse_status(self.packet(36, True)).charging)
 
-    def test_charging(self):
-        self.assertEqual(parse_headset(self.packet(7, 2)), (88, True, ""))
+    def test_full_and_empty_levels_are_kept(self):
+        self.assertEqual(rapoo_proto.parse_status(self.packet(100)).level, 100)
+        self.assertEqual(rapoo_proto.parse_status(self.packet(0)).level, 0)
 
-    def test_offline_invalid_and_unrelated(self):
-        for raw in (self.packet(7, 1), self.packet(9), self.packet(7, 0), b"\0" * 64,
-                    self.packet(7)[:12]):
-            self.assertIsNone(parse_headset(raw)[0])
-            self.assertTrue(parse_headset(raw)[2])
+    def test_alternate_mode_and_state_byte(self):
+        self.assertEqual(rapoo_proto.parse_status(self.packet(50, mode=0x20)).level, 50)
+        packet = bytearray(self.packet(50))
+        packet[9] = 1
+        self.assertTrue(rapoo_proto.parse_status(bytes(packet)).charging)
+
+    def test_unrelated_or_invalid_frames_are_ignored(self):
+        for packet in (bytearray(self.packet()[:8]), bytes(19)):
+            self.assertIsNone(rapoo_proto.parse_status(packet))
+        for index, value in ((0, 0x08), (1, 0x30), (2, 6)):
+            broken = bytearray(self.packet())
+            broken[index] = value
+            self.assertIsNone(rapoo_proto.parse_status(bytes(broken)))
+        broken = bytearray(self.packet())
+        broken[3] = broken[4] = 0
+        self.assertIsNone(rapoo_proto.parse_status(bytes(broken)))
+        self.assertIsNone(rapoo_proto.parse_status(self.packet(101)))
 
 
-class AsusTests(unittest.TestCase):
-    def setUp(self):
-        self.folder = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent)
-        self.addCleanup(self.folder.cleanup)
-        self.root = Path(self.folder.name)
-        self.exe = self.root / "AcPowerNotification.exe"
-        self.backup = self.root / "AcPowerNotification.exe.disabled"
-        self.result = self.root / "result.json"
-        for name, value in (("ORIGINAL", self.exe), ("BACKUP", self.backup), ("COMPONENT", self.root)):
-            self.patch = patch.object(asus_control, name, value)
-            self.patch.start()
-            self.addCleanup(self.patch.stop)
+class VgnTests(unittest.TestCase):
+    @staticmethod
+    def reply(level=84, state=0, report_id=0x04, command=0x1A):
+        result = bytearray(64)
+        result[0], result[3] = report_id, command
+        result[8], result[9] = level, state
+        return bytes(result)
 
-    def test_disable_and_restore_preserves_file(self):
-        self.exe.write_bytes(b"example executable")
-        with patch.object(asus_control.subprocess, "run"), patch.object(asus_control.subprocess, "Popen") as launch:
-            self.assertEqual(asus_control.helper_action("disable", self.result), 0)
-            self.assertFalse(self.exe.exists())
-            self.assertEqual(self.backup.read_bytes(), b"example executable")
-            self.assertEqual(asus_control.helper_action("enable", self.result), 0)
-            self.assertEqual(self.exe.read_bytes(), b"example executable")
-            launch.assert_called_once()
+    def test_percentage_and_charge_flag(self):
+        parsed = vgn_proto.parse_reply(self.reply(84))
+        self.assertEqual((parsed.level, parsed.charging), (84, False))
+        for state in (1, 2):
+            self.assertTrue(vgn_proto.parse_reply(self.reply(62, state)).charging)
 
-    def test_never_overwrites_backup_after_update(self):
-        self.exe.write_bytes(b"new")
-        self.backup.write_bytes(b"old")
-        self.assertEqual(asus_control.helper_action("disable", self.result), 1)
-        self.assertEqual(self.exe.read_bytes(), b"new")
-        self.assertEqual(self.backup.read_bytes(), b"old")
+    def test_request_matches_vendor_driver(self):
+        packet = vgn_proto.build_request(64)
+        self.assertEqual(len(packet), 64)
+        self.assertEqual(packet[:8], bytes.fromhex("0400001a06000000"))
 
-    def test_permission_error_is_reported(self):
-        self.exe.write_bytes(b"example")
-        with patch.object(asus_control.subprocess, "run"), patch.object(Path, "rename", side_effect=PermissionError("denied")):
-            self.assertEqual(asus_control.helper_action("disable", self.result), 1)
-        self.assertIn('"ok": false', self.result.read_text(encoding="utf-8"))
-        self.assertTrue(self.exe.exists())
+    def test_unrelated_or_invalid_replies_are_ignored(self):
+        for reply in (self.reply(report_id=0x05), self.reply(command=0x1B), self.reply(101),
+                      b"\x04\x00\x00\x1a", bytes(64)):
+            self.assertIsNone(vgn_proto.parse_reply(reply))
 
 
 if __name__ == "__main__":

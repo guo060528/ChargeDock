@@ -22,17 +22,13 @@ class WakeTests(unittest.TestCase):
         self.assertTrue(gate.observe("keyboard", missing=True, now=6))
         self.assertFalse(gate.observe("keyboard", missing=True, now=6.1))
 
-    def test_own_headset_replies_do_not_refresh_forever(self):
-        gate = WakeGate()
-        self.assertFalse(gate.observe("headset", missing=True, polling=True, now=0))
-        self.assertTrue(gate.observe("headset", missing=True, polling=False, now=6))
-
     def test_only_our_devices_match(self):
-        self.assertEqual(device_kind(r"\\?\hid#VID_0B05&PID_1A1A", 0), "mouse")
-        self.assertEqual(device_kind(r"\\?\hid#VID_0B05&PID_1ACE", 1), "keyboard")
-        self.assertEqual(device_kind(r"\\?\hid#VID_1038&PID_12E0", 2), "headset")
-        self.assertIsNone(device_kind(r"\\?\hid#VID_0B05&PID_19AF", 2))
-        self.assertIsNone(device_kind(r"\\?\hid#VID_0B05&PID_1ACE", 0))
+        self.assertEqual(device_kind(r"\\?\hid#VID_24AE&PID_1411", 0), "mouse")
+        self.assertEqual(device_kind(r"\\?\hid#VID_24AE&PID_4611", 0), "mouse")
+        self.assertEqual(device_kind(r"\\?\hid#VID_320F&PID_5088", 1), "keyboard")
+        self.assertIsNone(device_kind(r"\\?\hid#VID_24AE&PID_1411", 1))
+        self.assertIsNone(device_kind(r"\\?\hid#VID_320F&PID_5088", 2))
+        self.assertIsNone(device_kind(r"\\?\hid#VID_0B05&PID_1A1A", 0))
 
     def test_native_header_event_and_resume_reach_callback(self):
         api, app, callback = MagicMock(), MagicMock(), MagicMock()

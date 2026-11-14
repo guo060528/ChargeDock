@@ -14,9 +14,8 @@ def arguments():
     parser.add_argument("--quit", action="store_true")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--poll-output", type=Path)
-    parser.add_argument("--poll-key", choices=("mouse", "keyboard", "headset"), action="append")
+    parser.add_argument("--poll-key", choices=("mouse", "keyboard"), action="append")
     parser.add_argument("--data-dir", type=Path)
-    parser.add_argument("--asus-action", choices=("enable", "disable"))
     parser.add_argument("--result", type=Path)
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument("--snapshot-theme", choices=("light", "dark"), default="light")
@@ -28,11 +27,6 @@ def arguments():
 
 def main():
     args = arguments()
-    if args.asus_action:
-        if args.result is None:
-            return 2
-        from asus_control import helper_action
-        return helper_action(args.asus_action, args.result)
     if args.poll_output:
         from core import poll_to_file
         return poll_to_file(args.poll_output, args.poll_key)

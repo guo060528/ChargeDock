@@ -21,9 +21,8 @@ class Reading:
 
 
 MODELS = {
-    "mouse": ("魔刃 X", "ROG CHAKRAM X"),
-    "keyboard": ("夜魔", "ROG AZOTH"),
-    "headset": ("赛睿耳机", "ARCTIS NOVA PRO WIRELESS"),
+    "mouse": ("雷柏 VT3S", "RAPOO VT3S"),
+    "keyboard": ("VXE V87", "VXE V87"),
 }
 
 
@@ -101,52 +100,9 @@ class AlertPolicy:
         return notifications
 
 
-def parse_headset(data: bytes) -> tuple[int | None, bool, str]:
-    # Independently implemented from HeadsetControl's Nova Pro Wireless protocol.
-    # https://github.com/Sapd/HeadsetControl/blob/master/lib/devices/steelseries_arctis_nova_pro_wireless.hpp
-    if len(data) < 16 or data[:2] != b"\x06\xb0":
-        return None, False, "非电量回复"
-    state, code = data[15], data[6]
-    if state == 1:
-        return None, False, "耳机未开机或超出连接范围"
-    if state not in (2, 8) or code > 8:
-        return None, False, "耳机返回了无法识别的状态"
-    return int(code * 100 / 8 + 0.5), state == 2, ""
-
-
-def read_headset(interfaces=None) -> Reading:
-    import hid_win as hw
-    result = Reading("headset", *MODELS["headset"], approximate=True)
-    for iface in hw.enumerate_hid() if interfaces is None else interfaces:
-        if not (iface.vid == 0x1038 and iface.pid in (0x12E0, 0x12E5)
-                and iface.usage_page == 0xFFC0 and iface.usage == 1
-                and iface.output_len == 64 and iface.input_len == 64):
-            continue
-        try:
-            with hw.HidDevice(iface.path, write=True) as device:
-                if not device.write_access:
-                    result.error = "电量接口被占用，请稍后重试"
-                    return result
-                device.drain()
-                device.write_output(b"\x06\xb0".ljust(64, b"\0"), use_hidd=False)
-                deadline = time.monotonic() + 0.8
-                while time.monotonic() < deadline:
-                    data = device.read_input(timeout_ms=120)
-                    if not data or data[:2] != b"\x06\xb0":
-                        continue
-                    result.level, result.charging, result.error = parse_headset(data)
-                    result.updated = time.time()
-                    return result
-            result.error = "耳机未回复，请检查基站连接"
-        except OSError as exc:
-            result.error = f"耳机读取失败：{exc}"
-        return result
-    result.error = "未找到耳机基站"
-    return result
-
-
 def read_all(keys=None) -> list[Reading]:
-    import rog_proto
+    import rapoo_proto
+    import vgn_proto
     import hid_win as hw
     keys = list(MODELS) if keys is None else list(keys)
     if any(key not in MODELS for key in keys) or len(set(keys)) != len(keys):
@@ -160,12 +116,10 @@ def read_all(keys=None) -> list[Reading]:
     result = []
     for key in keys:
         try:
-            if key == "headset":
-                reading = read_headset(interfaces)
-            else:
-                value = rog_proto.read_device(key, interfaces)
-                reading = Reading(key, *MODELS[key], value.level, value.charging,
-                                  error=value.error, updated=time.time())
+            reader = rapoo_proto if key == "mouse" else vgn_proto
+            value = reader.read_device(interfaces)
+            reading = Reading(key, *MODELS[key], value.level, value.charging,
+                              error=value.error, updated=time.time())
         except Exception as exc:
             reading = Reading(key, *MODELS[key], error=f"暂时无法读取：{exc}")
         result.append(reading)

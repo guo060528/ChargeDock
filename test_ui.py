@@ -74,13 +74,12 @@ class UiTests(unittest.TestCase):
         self.assertFalse(any(image.pixelColor(x, y).name() == self.panel.colors["blue"]
                              for x in range(image.width()) for y in range(image.height())))
 
-    def test_readings_reach_three_cards(self):
+    def test_readings_reach_both_cards(self):
         self.controller.receive([Reading("mouse", "鼠标", "", 78),
-                                 Reading("keyboard", "键盘", "", 50),
-                                 Reading("headset", "耳机", "", 88, approximate=True)], "")
+                                 Reading("keyboard", "键盘", "", 50)], "")
         self.assertEqual(self.panel.cards["mouse"].percentage.text(), "78%")
-        self.assertEqual(self.panel.cards["headset"].percentage.text(), "约 88%")
-        self.assertNotIn("headset", self.panel.thresholds)
+        self.assertEqual(self.panel.cards["keyboard"].percentage.text(), "50%")
+        self.assertEqual(set(self.panel.thresholds), {"mouse", "keyboard"})
 
     def test_threshold_and_switch_are_persisted(self):
         self.panel.thresholds["mouse"].setValue(35)
@@ -142,18 +141,6 @@ class UiTests(unittest.TestCase):
             QTest.mouseClick(button, Qt.MouseButton.LeftButton, pos=point)
             self.assertEqual(self.panel.stack.currentWidget(), self.panel.settings_page)
 
-    def test_asus_buttons_have_full_click_targets(self):
-        self.panel.show_settings()
-        self.panel.show()
-        self.app.processEvents()
-        with patch.object(self.controller, "change_asus") as action:
-            for button, command in ((self.panel.asus_enable, "enable"), (self.panel.asus_disable, "disable")):
-                button.setEnabled(True)
-                for point in (QPoint(7, 7), button.rect().center(), QPoint(button.width()-7, button.height()-7)):
-                    action.reset_mock()
-                    QTest.mouseClick(button, Qt.MouseButton.LeftButton, pos=point)
-                    action.assert_called_once_with(command)
-
     def test_menu_choice_selection_and_full_button_hit_area(self):
         self.panel.show_settings()
         self.panel.show()
@@ -184,46 +171,45 @@ class UiTests(unittest.TestCase):
             self.controller.refresh_after_wake()
             refresh.assert_called_once()
 
-    def test_headset_only_result_keeps_mouse_and_keyboard(self):
+    def test_keyboard_only_result_keeps_mouse(self):
         self.controller.readings["mouse"].level = 78
         self.controller.readings["keyboard"].level = 50
-        self.controller.receive([Reading("headset", "耳机", "", 75, approximate=True)], "")
+        self.controller.receive([Reading("keyboard", "键盘", "", 75)], "")
         self.assertEqual(self.controller.readings["mouse"].level, 78)
-        self.assertEqual(self.controller.readings["keyboard"].level, 50)
-        self.assertEqual(self.controller.readings["headset"].level, 75)
+        self.assertEqual(self.controller.readings["keyboard"].level, 75)
 
     def test_periodic_read_skips_device_in_backoff(self):
         schedule = self.controller.retry_schedule
         schedule.clock = lambda: 10
-        schedule.deadlines.update(mouse=0, keyboard=0, headset=300)
+        schedule.deadlines.update(mouse=0, keyboard=300)
         with patch.object(self.controller.poller, "start", return_value=True) as start:
             self.controller.refresh_due()
-            start.assert_called_once_with(["mouse", "keyboard"])
+            start.assert_called_once_with(["mouse"])
 
     def test_manual_refresh_bypasses_backoff(self):
         schedule = self.controller.retry_schedule
         schedule.record([], list(self.controller.readings), 60)
         with patch.object(self.controller.poller, "start", return_value=True) as start:
             self.controller.refresh()
-            start.assert_called_once_with(["mouse", "keyboard", "headset"])
-        self.assertEqual(schedule.failures["headset"], 0)
+            start.assert_called_once_with(["mouse", "keyboard"])
+        self.assertEqual(schedule.failures["keyboard"], 0)
 
-    def test_mouse_wake_preserves_headset_backoff(self):
+    def test_mouse_wake_preserves_keyboard_backoff(self):
         schedule = self.controller.retry_schedule
-        schedule.record([], ["headset"], 60)
-        deadline = schedule.deadlines["headset"]
+        schedule.record([], ["keyboard"], 60)
+        deadline = schedule.deadlines["keyboard"]
         self.controller.request_wake_refresh("mouse")
         with patch.object(self.controller.poller, "start", return_value=True) as start:
             self.controller.refresh_after_wake()
             start.assert_called_once_with(["mouse"])
-        self.assertEqual(schedule.deadlines["headset"], deadline)
+        self.assertEqual(schedule.deadlines["keyboard"], deadline)
 
     def test_partial_recovery_clears_only_its_stale_marker(self):
         self.controller.receive([], "timeout")
         self.controller.receive([Reading("mouse", "鼠标", "", 74)], "")
         self.assertEqual(self.panel.cards["mouse"].state_text.text(), "已连接")
         self.assertEqual(self.panel.cards["keyboard"].state_text.text(), "上次读取")
-        self.controller.receive([Reading("keyboard", "键盘", "", 50), Reading("headset", "耳机", "", 75)], "")
+        self.controller.receive([Reading("keyboard", "键盘", "", 50)], "")
         self.assertFalse(self.controller.stale)
 
     def test_event_loop_keeps_ticking_while_worker_waits(self):

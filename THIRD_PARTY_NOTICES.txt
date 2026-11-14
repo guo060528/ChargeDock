@@ -24,7 +24,9 @@ The base commit does not include a LICENSE file. No replacement license is
 granted here for upstream code. Git history and source attribution are retained.
 
 Protocol references (Python implementations in this project):
-G-Helper: https://github.com/seerge/g-helper (upstream GPL-3.0)
-HeadsetControl: https://github.com/Sapd/HeadsetControl (upstream GPL-3.0)
+RazerBatteryTray / rapoo-tray (Rapoo protocol):
+https://github.com/Ferris-echo/RazerBatteryTray (rapoo-tray part, MIT, (c) 2026 Iris)
+VGN HUB web driver and HaloBattery (VXE / CompX keyboard protocol):
+https://drive.vgnlab.com.cn/#/ and https://github.com/HeyOkay/HaloBattery
 See ATTRIBUTION.md for specific files, reference snapshots and contributions.
 See LICENSING.md for the scope of this repository's licensing declarations.

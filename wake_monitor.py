@@ -18,9 +18,6 @@ class WakeGate:
         now = time.monotonic() if now is None else now
         previous = self.activity.get(key)
         self.activity[key] = now
-        # Vendor responses to our own headset query must not cause a loop.
-        if key == "headset" and polling:
-            return False
         idle = previous is None or now - previous >= self.idle_seconds
         if (idle or missing) and now - self.triggered.get(key, -1e10) >= self.cooldown:
             self.triggered[key] = now
@@ -33,13 +30,9 @@ def device_kind(path, raw_type=None):
     if not match:
         return None
     vid, pid = (int(value, 16) for value in match.groups())
-    if vid == 0x1038 and pid in (0x12E0, 0x12E5):
-        return "headset"
-    if vid != 0x0B05:
-        return None
-    if pid in (0x1A1A, 0x1A18) and raw_type in (None, 0):
+    if vid == 0x24AE and pid in (0x1411, 0x4611) and raw_type in (None, 0):
         return "mouse"
-    if pid in (0x1ACE, 0x1A83, 0x1A85) and raw_type in (None, 1):
+    if vid == 0x320F and pid == 0x5088 and raw_type in (None, 1):
         return "keyboard"
     return None
 

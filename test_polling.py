@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 import core
 import hid_win
-import rog_proto
+import rapoo_proto
+import vgn_proto
 from core import Reading, MODELS
 from polling import RetrySchedule
 from chargedock import arguments
@@ -42,24 +43,23 @@ class EnumerationTests(unittest.TestCase):
 
     def test_empty_shared_inventory_is_not_enumerated_again(self):
         with patch.object(hid_win, "enumerate_hid") as enum:
-            core.read_headset([])
-            rog_proto.read_device("mouse", [])
+            rapoo_proto.read_device([])
+            vgn_proto.read_device([])
             enum.assert_not_called()
 
     def test_inventory_failure_returns_per_device_errors(self):
         with patch.object(hid_win, "enumerate_hid", side_effect=OSError("offline")) as enum:
             readings = core.read_all()
         enum.assert_called_once()
-        self.assertEqual(len(readings), 3)
+        self.assertEqual(len(readings), 2)
         self.assertTrue(all("offline" in r.error for r in readings))
 
     def test_individual_read_failure_does_not_discard_other_devices(self):
-        def read(kind, inventory):
-            if kind == "mouse":
-                raise OSError("mouse failed")
-            return rog_proto.RogReading("keyboard", 60)
+        def read(inventory):
+            raise OSError("mouse failed")
         with patch.object(hid_win, "enumerate_hid", return_value=[]), \
-             patch.object(rog_proto, "read_device", side_effect=read):
+             patch.object(rapoo_proto, "read_device", side_effect=read), \
+             patch.object(vgn_proto, "read_device", return_value=vgn_proto.VgnReading(60)):
             result = core.read_all(["mouse", "keyboard"])
         self.assertIsNone(result[0].level)
         self.assertEqual(result[1].level, 60)
@@ -74,7 +74,7 @@ class EnumerationTests(unittest.TestCase):
                 read.assert_called_once_with(["mouse", "keyboard"])
             self.assertEqual(len(core.read_poll_file(path, ["mouse", "keyboard"])), 2)
             with self.assertRaises(ValueError):
-                core.read_poll_file(path, ["headset"])
+                core.read_poll_file(path, ["mouse"])
 
 
 class RetryTests(unittest.TestCase):
@@ -85,8 +85,8 @@ class RetryTests(unittest.TestCase):
     def test_failed_device_exponentially_backs_off_and_caps(self):
         delays = []
         for _ in range(10):
-            self.schedule.record([], ["headset"], 60)
-            delay = self.schedule.deadlines["headset"] - self.now
+            self.schedule.record([], ["keyboard"], 60)
+            delay = self.schedule.deadlines["keyboard"] - self.now
             delays.append(delay)
             self.now += delay
         self.assertEqual(delays, [5, 10, 20, 40, 80, 160, 300, 300, 300, 300])
@@ -99,21 +99,20 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(self.schedule.deadlines["mouse"], 125)
 
     def test_healthy_round_does_not_bypass_other_devices_backoff(self):
-        self.schedule.record([], ["headset"], 60)
+        self.schedule.record([], ["mouse"], 60)
         for _ in range(6):
-            self.now = self.schedule.deadlines["headset"]
-            self.schedule.record([], ["headset"], 60)
-        deadline = self.schedule.deadlines["headset"]
-        self.schedule.record([good("mouse"), good("keyboard")], ["mouse", "keyboard"], 60)
-        self.now += 60
-        self.assertEqual(self.schedule.due(), ["mouse", "keyboard"])
-        self.assertEqual(self.schedule.deadlines["headset"], deadline)
+            self.now = self.schedule.deadlines["mouse"]
+            self.schedule.record([], ["mouse"], 60)
+        deadline = self.schedule.deadlines["mouse"]
+        self.schedule.record([good("keyboard")], ["keyboard"], 60)
+        self.assertEqual(self.schedule.deadlines["mouse"], deadline)
+        self.assertEqual(self.schedule.deadlines["keyboard"], self.now + 60)
 
     def test_wake_only_resets_the_corresponding_device(self):
         self.schedule.record([], list(MODELS), 60)
         self.schedule.reset(["mouse"])
         self.assertEqual(self.schedule.due(), ["mouse"])
-        self.assertEqual(self.schedule.failures["headset"], 1)
+        self.assertEqual(self.schedule.failures["keyboard"], 1)
         self.schedule.reset()
         self.assertEqual(self.schedule.due(), list(MODELS))
 
@@ -121,7 +120,7 @@ class RetryTests(unittest.TestCase):
         self.schedule.record([good("mouse")], list(MODELS), 60)
         self.schedule.change_interval(300)
         self.assertEqual(self.schedule.deadlines["mouse"], 300)
-        self.assertEqual(self.schedule.deadlines["headset"], 5)
+        self.assertEqual(self.schedule.deadlines["keyboard"], 5)
 
     def test_due_keys_obey_deadlines_without_busy_loop(self):
         self.schedule.record([good(k) for k in MODELS], list(MODELS), 60)
