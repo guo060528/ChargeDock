@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QCombo
 import startup
 from core import (AlertPolicy, MODELS, Reading, atomic_json, load_config,
                    read_all, read_poll_file, user_data_dir)
-from icons import ROOT, app_icon, symbol
+from icons import ROOT, app_icon, symbol, tray_icon
 from i18n import LANGUAGES, set_language, tr, translate_message
 from polling import RetrySchedule
 
@@ -278,7 +278,7 @@ class Poller(QObject):
         if not getattr(sys, "frozen", False):
             args.insert(0, str(Path(__file__).with_name("chargedock.py")))
         self.process.start(sys.executable, args)
-        self.watchdog.start(9000)
+        self.watchdog.start(12000)
         return True
 
     def timeout(self):
@@ -821,12 +821,18 @@ class Controller(QObject):
         tooltip = [tr("电量岛 · ChargeDock")]
         low = False
         for r in self.readings.values():
-            tooltip.append(f"{tr(r.title)}: " + ((tr("约 ") if r.approximate else "") + f"{r.level}%" if r.level is not None else tr("未连接")))
+            if r.level is not None:
+                state = (tr("约 ") if r.approximate else "") + f"{r.level}%"
+            elif any(word in r.error for word in ("未回复", "休眠", "没有回复")):
+                state = tr("等待唤醒")
+            else:
+                state = tr("正在读取") if not r.error else tr("未连接")
+            tooltip.append(f"{tr(r.title)}: {state}")
             if r.key in ("mouse", "keyboard") and r.level is not None:
                 item = self.config["alerts"][r.key]
                 low |= item["enabled"] and r.level <= item["threshold"] and not r.charging
         self.tray.setToolTip("\n".join(tooltip))
-        self.tray.setIcon(symbol("tray", self.panel.colors["warning"] if low else self.panel.colors["accent"], 32))
+        self.tray.setIcon(tray_icon(self.panel.colors["warning"] if low else self.panel.colors["accent"], 32))
 
     def save(self):
         try:

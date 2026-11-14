@@ -59,8 +59,12 @@ def match_interface(iface: hw.HidInterface) -> bool:
             and iface.usage == 0x02 and iface.input_len >= 9)
 
 
-def read_device(interfaces=None, timeout: float = 4.0) -> RapooReading:
-    """等待下一条遥测报文。鼠标休眠时收不到报文，此时返回可重试的错误。"""
+def read_device(interfaces=None, timeout: float = 7.0) -> RapooReading:
+    """等待下一条遥测报文。鼠标休眠时收不到报文，此时返回可重试的错误。
+
+    接收器实测约每 6 秒发送一帧；窗口短于该间隔会把“还在等下一帧”误判成休眠，
+    所以这里留出 7 秒，正好覆盖一个发送周期。
+    """
     result = RapooReading()
     pending = list(hw.enumerate_hid() if interfaces is None else interfaces)
     targets = [iface for iface in pending if match_interface(iface)]
