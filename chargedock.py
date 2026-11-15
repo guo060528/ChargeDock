@@ -15,8 +15,6 @@ def arguments():
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--poll-output", type=Path)
     parser.add_argument("--poll-key", choices=("mouse", "keyboard"), action="append")
-    parser.add_argument("--config-read", type=Path)
-    parser.add_argument("--config-write", type=Path)
     parser.add_argument("--data-dir", type=Path)
     parser.add_argument("--result", type=Path)
     parser.add_argument("--snapshot", type=Path)
@@ -29,12 +27,6 @@ def arguments():
 
 def main():
     args = arguments()
-    if args.config_read:
-        from rapoo_config import read_to_file
-        return read_to_file(args.config_read)
-    if args.config_write:
-        from rapoo_config import write_from_file
-        return write_from_file(args.config_write)
     if args.poll_output:
         from core import poll_to_file
         return poll_to_file(args.poll_output, args.poll_key)
