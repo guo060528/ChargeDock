@@ -708,6 +708,8 @@ class Controller(QObject):
         self.tray.activated.connect(self.activated)
         self.tray.messageClicked.connect(lambda: self.panel.reveal())
         self.menu = QMenu()
+        self.menu.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.menu.aboutToShow.connect(self.style_menu)
         self.menu_actions = []
         for source, callback in (("显示电量", lambda: self.panel.reveal()),
                 ("偏好设置", lambda: self.panel.reveal(settings=True)),
@@ -716,6 +718,7 @@ class Controller(QObject):
         self.menu.addSeparator()
         self.menu_actions.append((self.menu.addAction(tr("退出电量岛"), app.quit), "退出电量岛"))
         self.tray.setContextMenu(self.menu)
+        self.style_menu()
         self.poller = Poller(self.data_dir)
         self.poller.completed.connect(self.receive)
         self.wake_timer = QTimer(self)
@@ -765,6 +768,15 @@ class Controller(QObject):
         else:
             self.panel.reveal()
         socket.disconnectFromServer()
+
+    def style_menu(self):
+        c = self.panel.colors
+        self.menu.setStyleSheet(
+            f"QMenu{{background:{c['card']};color:{c['text']};border:1px solid {c['line']};"
+            f"border-radius:10px;padding:6px;}}"
+            "QMenu::item{padding:8px 24px 8px 16px;border-radius:6px;}"
+            f"QMenu::item:selected{{background:{c['hover']};color:{c['text']};}}"
+            f"QMenu::separator{{height:1px;background:{c['line']};margin:4px 10px;}}")
 
     def refresh(self):
         if self.closing or self.poller.active:
