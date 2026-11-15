@@ -44,6 +44,10 @@ class UiTests(unittest.TestCase):
         self.panel.deleteLater()
         self.app.processEvents()
 
+    def test_tray_menu_offers_device_settings(self):
+        sources = [source for _, source in self.controller.menu_actions]
+        self.assertIn("设备设置", sources)
+
     def test_one_tray_and_tool_window(self):
         self.assertEqual(len(self.controller.findChildren(QSystemTrayIcon)), 1)
         self.assertTrue(self.panel.windowFlags() & Qt.WindowType.Tool)

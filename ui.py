@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QCombo
     QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 import startup
+from config_ui import DeviceSettings
 from core import (AlertPolicy, MODELS, Reading, atomic_json, load_config, load_last,
                    merge_reading, read_all, read_poll_file, save_last, user_data_dir)
 from icons import ROOT, app_icon, symbol, tray_icon
@@ -709,8 +710,10 @@ class Controller(QObject):
         self.tray.messageClicked.connect(lambda: self.panel.reveal())
         self.menu = QMenu()
         self.menu_actions = []
+        self.device_window = None
         for source, callback in (("显示电量", lambda: self.panel.reveal()),
                 ("偏好设置", lambda: self.panel.reveal(settings=True)),
+                ("设备设置", self.open_device_settings),
                 ("立即刷新", self.refresh), ("暂停提醒 30 分钟", self.snooze)):
             self.menu_actions.append((self.menu.addAction(tr(source), callback), source))
         self.menu.addSeparator()
@@ -765,6 +768,11 @@ class Controller(QObject):
         else:
             self.panel.reveal()
         socket.disconnectFromServer()
+
+    def open_device_settings(self):
+        if self.device_window is None:
+            self.device_window = DeviceSettings(self)
+        self.device_window.show_near_panel()
 
     def refresh(self):
         if self.closing or self.poller.active:
@@ -967,6 +975,8 @@ class Controller(QObject):
         self.poller.stop()
         self.tray.hide()
         self.panel.hide()
+        if self.device_window:
+            self.device_window.hide()
         self.server.close()
 
 
