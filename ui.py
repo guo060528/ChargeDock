@@ -708,6 +708,11 @@ class Controller(QObject):
         self.tray.activated.connect(self.activated)
         self.tray.messageClicked.connect(lambda: self.panel.reveal())
         self.menu = QMenu()
+        # Without a translucent, frameless popup the native window paints a
+        # square background behind the rounded QSS border.
+        self.menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.menu.setWindowFlags(self.menu.windowFlags() | Qt.WindowType.FramelessWindowHint
+                                 | Qt.WindowType.NoDropShadowWindowHint)
         self.menu.setCursor(Qt.CursorShape.PointingHandCursor)
         self.menu.aboutToShow.connect(self.style_menu)
         self.menu_actions = []
